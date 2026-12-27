@@ -19,7 +19,8 @@ This file documents how AI assistance was used while designing, implementing, te
 
 3. **Database Migrations & Automated Testing**
    - Configured Alembic with SQLite batch mode and generated/applied both schema migrations (initial schema and `users.branch` / `users.year_of_study`).
-   - Wrote and executed the `pytest` suite (`tests/` — 16 tests) covering auth, domain enforcement, external organizer verification, navigation & sub-tabs, predefined tags, expanded event details, Profile tab configuration & past events, uploads, links, waitlists, check-in, CSV export, and organizer summaries.
+   - Wrote and executed the `pytest` suite (`tests/` — 24 tests) covering auth, domain enforcement, external organizer verification, navigation & sub-tabs, predefined tags, expanded event details, Profile tab configuration & past events, uploads, links, waitlists, check-in, CSV export, organizer summaries, authorization/edge cases, and OpenAPI schema checks.
+   - Added finishing-touch artifacts: `scripts/setup.sh`, `scripts/start.sh`, `Dockerfile`, `docker-compose.yml`, `render.yaml`, enriched OpenAPI tag metadata, and exported `docs/openapi.json`.
    - Diagnosed and fixed issues caught during testing (such as `pythonpath` discovery in `pyproject.toml` and moving `get_settings()` inside `create_app()` for dynamic static-upload mounting).
 
 4. **Documentation**

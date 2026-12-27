@@ -334,22 +334,48 @@ Designed to populate the big detail modal/window in a single round-trip:
 
 ### Setup & Run
 
+Option 1 — One-command local setup script:
+
 ```bash
-git clone <your-repo-url>
-cd campusflow
+git clone https://github.com/WDuck45/CampusFlow.git
+cd CampusFlow
+./scripts/setup.sh
+.venv/bin/uvicorn app.main:app --reload
+```
+
+Option 2 — Manual setup:
+
+```bash
+git clone https://github.com/WDuck45/CampusFlow.git
+cd CampusFlow
 python3 -m venv .venv
 source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
-cp .env.example .env           # Update SECRET_KEY and ADMIN_API_KEY
+cp .env.example .env           # Update SECRET_KEY, ADMIN_API_KEY, and GOOGLE_CLIENT_ID
 alembic upgrade head
 python -m app.db.seed          # Optional idempotent demo data
 uvicorn app.main:app --reload
 ```
 
+Option 3 — Docker Compose (local containerized run):
+
+```bash
+docker compose up --build
+```
+
 - Swagger UI: `http://127.0.0.1:8000/docs`
 - ReDoc: `http://127.0.0.1:8000/redoc`
+- Live OpenAPI JSON: `http://127.0.0.1:8000/openapi.json`
+- Static OpenAPI Snapshot: `docs/openapi.json`
 - Health Check: `http://127.0.0.1:8000/health`
-- Run Tests: `pytest`
+- Run Tests: `pytest` (24 tests covering auth, VIT domain & Google OAuth guards, external organizer verification, navigation & 5 sub-tabs, predefined tags, expanded event detail modal, Profile tab & past events, uploads, links, waitlists, check-in, CSV export, edge cases, and OpenAPI schema)
+
+### Deployment (Render / Railway / Fly.io)
+
+1. Push the repository to GitHub.
+2. On **Render**, choose **New → Blueprint** and select this repository (`render.yaml` is pre-configured to build `Dockerfile`, run `alembic upgrade head` on boot via `scripts/start.sh`, expose `/health`, and auto-generate `SECRET_KEY` and `ADMIN_API_KEY`).
+3. Provision a managed PostgreSQL database and set `DATABASE_URL` (using `postgresql+psycopg://...` or `postgresql://...` with the corresponding driver installed), plus `CORS_ORIGINS`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_REDIRECT_URI` (matching your deployed URL `/api/v1/auth/google/callback`).
+4. For persistent cover image uploads in production, mount a persistent disk or swap `app/services/uploads.py` to S3 / Cloudflare R2.
 
 ### Environment Variables
 

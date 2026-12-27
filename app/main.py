@@ -12,6 +12,20 @@ from app.db.base import Base
 from app.db.session import engine, get_db
 from app import models as _models  # noqa: F401 - ensure all ORM models are registered
 
+OPENAPI_TAGS = [
+    {"name": "Meta", "description": "Service metadata and database health checks."},
+    {"name": "Navigation & Tabs", "description": "3 main tabs (Events, Publish, Profile), 5 event sub-tabs, and predefined tags."},
+    {"name": "Authentication", "description": "VIT-domain email/password signup, login, and Google OAuth 2.0 / OIDC sign-in."},
+    {"name": "Profile Tab", "description": "Unified Profile view: name (auto-extracted from email), email, branch, year of study, interests, and past events."},
+    {"name": "Users", "description": "Account updates, interest preferences, bookmarks, registrations, past events, and organizer requests."},
+    {"name": "Admin & External Verification", "description": "External organizer confirmation queue and pre-approved chapter allowlist."},
+    {"name": "Categories, Sub-Tabs & Predefined Tags", "description": "Event sub-tab categories and curated tag taxonomy."},
+    {"name": "Events & Discovery", "description": "For You personalized ranking, tab/tag/search discovery, detail window, drafts, publishing, cover uploads, links, and bookmarks."},
+    {"name": "Registrations & Participants", "description": "Event registration, FIFO waitlist auto-promotion, check-in, participant search, and CSV export."},
+    {"name": "Organizer Dashboard", "description": "Organizer event listing and analytics summary."},
+]
+
+
 def create_app() -> FastAPI:
     cfg = get_settings()
 
@@ -27,9 +41,11 @@ def create_app() -> FastAPI:
         version="1.0.0",
         description=(
             "Backend API for **CampusFlow** at VIT Vellore — event discovery, personalized "
-            "'For You' recommendations, bookmarks, externally verified organizer publishing, "
-            "capacity & waitlist management, attendance check-in, and CSV participant export."
+            "'For You' recommendations, predefined tags, bookmarks, `@vitstudent.ac.in` Google Sign-In, "
+            "externally verified organizer publishing, capacity & FIFO waitlist management, "
+            "attendance check-in, unified Profile tab, and CSV participant export."
         ),
+        openapi_tags=OPENAPI_TAGS,
         lifespan=lifespan,
     )
 
