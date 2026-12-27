@@ -4,10 +4,11 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.constants import validate_predefined_tags
 from app.core.time_utils import ensure_utc
 from app.models.engagement import RegistrationStatus
 from app.models.event import EventStatus
-from app.schemas.category import CategoryBrief, PaginationMeta
+from app.schemas.category import CategoryBrief, PaginationMeta, TagOptionResponse
 from app.schemas.user import OrganizerBrief
 
 PHONE_RE = re.compile(r"^[+0-9()\-\s]{7,25}$")
@@ -95,7 +96,11 @@ class EventCreateRequest(BaseModel):
 
     venue: str | None = Field(default=None, max_length=200, examples=["SJT 423"])
     organization_name: str | None = Field(default=None, max_length=150)
-    tags: list[str] = Field(default_factory=list, max_length=12)
+    tags: list[str] = Field(
+        default_factory=list,
+        max_length=12,
+        description="Predefined topic/search tags from GET /api/v1/tags.",
+    )
     capacity: int | None = Field(default=None, ge=1, le=50000)
     waitlist_enabled: bool = True
     publish_now: bool = Field(
@@ -156,14 +161,7 @@ class EventCreateRequest(BaseModel):
     @field_validator("tags")
     @classmethod
     def clean_tags(cls, values: list[str]) -> list[str]:
-        seen: set[str] = set()
-        result: list[str] = []
-        for raw in values:
-            tag = raw.strip().lower()
-            if tag and len(tag) <= 32 and tag not in seen:
-                seen.add(tag)
-                result.append(tag)
-        return result
+        return validate_predefined_tags(values)
 
     @model_validator(mode="after")
     def validate_dates_and_publish(self) -> "EventCreateRequest":
@@ -240,14 +238,7 @@ class EventUpdateRequest(BaseModel):
     def clean_tags(cls, values: list[str] | None) -> list[str] | None:
         if values is None:
             return None
-        seen: set[str] = set()
-        result: list[str] = []
-        for raw in values:
-            tag = raw.strip().lower()
-            if tag and len(tag) <= 32 and tag not in seen:
-                seen.add(tag)
-                result.append(tag)
-        return result
+        return validate_predefined_tags(values)
 
 
 class EventCancelRequest(BaseModel):
@@ -284,7 +275,10 @@ class EventCardResponse(BaseModel):
 
 
 class EventDetailResponse(EventCardResponse):
+    """Expanded modal/detail window payload containing all event information."""
+
     long_description: str | None = None
+    tag_options: list[TagOptionResponse] = Field(default_factory=list)
     links: list[EventLinkResponse] = Field(default_factory=list)
     contact_email: str | None = None
     contact_phone: str | None = None
@@ -293,6 +287,10 @@ class EventDetailResponse(EventCardResponse):
     organizer: OrganizerBrief
     saved_count: int = 0
     checked_in_count: int = 0
+    my_ticket_code: str | None = None
+    my_waitlist_position: int | None = None
+    can_register: bool = False
+    can_manage: bool = False
     cancellation_reason: str | None = None
     cancelled_at: datetime | None = None
     created_at: datetime

@@ -3,7 +3,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import get_settings
-from app.core.security import create_access_token, hash_password, verify_password
+from app.core.security import (
+    create_access_token,
+    extract_name_from_vit_email,
+    hash_password,
+    verify_password,
+)
 from app.core.time_utils import utcnow
 from app.db.session import get_db
 from app.models.category import Category
@@ -34,6 +39,9 @@ def serialize_user_profile(user: User) -> UserProfileResponse:
         id=user.id,
         email=user.email,
         full_name=user.full_name,
+        extracted_name_from_email=extract_name_from_vit_email(user.email),
+        branch=user.branch,
+        year_of_study=user.year_of_study,
         reg_number=user.reg_number,
         phone=user.phone,
         role=user.role,
@@ -119,10 +127,14 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> AuthTok
             role = UserRole.ORGANIZER
             verification_status = OrganizerVerificationStatus.PENDING
 
+    resolved_name = payload.full_name or extract_name_from_vit_email(payload.email)
+
     user = User(
         email=payload.email,
         password_hash=hash_password(payload.password),
-        full_name=payload.full_name,
+        full_name=resolved_name,
+        branch=payload.branch,
+        year_of_study=payload.year_of_study,
         reg_number=payload.reg_number,
         phone=payload.phone,
         role=role,

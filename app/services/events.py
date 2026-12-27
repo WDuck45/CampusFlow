@@ -2,10 +2,11 @@ from math import ceil
 from datetime import datetime
 
 from fastapi import HTTPException, status
-from sqlalchemy import asc, case, desc, func, or_, select
+from sqlalchemy import String, asc, case, cast, desc, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import get_settings
+from app.core.constants import CATEGORY_TAGS_MAP, format_tag_label
 from app.core.time_utils import ensure_utc, format_event_time_display, utcnow
 from app.models.category import Category
 from app.models.engagement import (
@@ -15,14 +16,15 @@ from app.models.engagement import (
     SavedEvent,
 )
 from app.models.event import Event, EventStatus
-from app.models.user import User
-from app.schemas.category import CategoryBrief, PaginationMeta
+from app.models.user import User, UserRole
+from app.schemas.category import CategoryBrief, PaginationMeta, TagOptionResponse
 from app.schemas.event import (
     EventCardResponse,
     EventDetailResponse,
     EventLinkResponse,
 )
-from app.schemas.user import OrganizerBrief
+from app.schemas.user import OrganizerBrief, PastEventRecordResponse
+from app.services.registrations import compute_waitlist_position
 
 
 def build_pagination_meta(page: int, page_size: int, total: int) -> PaginationMeta:
@@ -161,6 +163,14 @@ def serialize_event_cards(
     return cards
 
 
+def _build_tag_options(tags: list[str]) -> list[TagOptionResponse]:
+    options: list[TagOptionResponse] = []
+    for slug in tags:
+        cats = [c for c, cat_tags in CATEGORY_TAGS_MAP.items() if slug in cat_tags]
+        options.append(TagOptionResponse(slug=slug, label=format_tag_label(slug), categories=cats))
+    return options
+
+
 def serialize_event_detail(
     db: Session,
     event: Event,
@@ -168,16 +178,48 @@ def serialize_event_detail(
 ) -> EventDetailResponse:
     card = serialize_event_cards(db, [event], current_user)[0]
     stats = _fetch_event_stats(db, [event.id], current_user.id if current_user else None)
+    now = utcnow()
+
+    my_ticket_code: str | None = None
+    my_waitlist_position: int | None = None
+    if current_user is not None:
+        my_reg = db.scalar(
+            select(Registration).where(
+                Registration.event_id == event.id,
+                Registration.user_id == current_user.id,
+            )
+        )
+        if my_reg is not None and my_reg.status != RegistrationStatus.CANCELLED:
+            my_ticket_code = my_reg.ticket_code
+            my_waitlist_position = compute_waitlist_position(db, my_reg)
+
+    effective_end = ensure_utc(event.event_end_at) or ensure_utc(event.event_start_at)
+    deadline = ensure_utc(event.registration_deadline)
+    is_open_time = (effective_end is None or now <= effective_end) and (
+        deadline is None or now <= deadline
+    )
+    can_manage = current_user is not None and (
+        current_user.role == UserRole.ADMIN or current_user.id == event.organizer_id
+    )
+    can_register = (
+        event.status == EventStatus.PUBLISHED
+        and is_open_time
+        and not card.is_registered
+        and card.my_registration_status != RegistrationStatus.WAITLISTED
+        and (not card.is_full or event.waitlist_enabled)
+    )
+
     return EventDetailResponse(
         **card.model_dump(),
         long_description=event.long_description,
+        tag_options=_build_tag_options(list(event.tags or [])),
         links=[
             EventLinkResponse(id=ln.id, label=ln.label, url=ln.url, position=ln.position)
             for ln in event.links
         ],
         contact_email=event.contact_email,
         contact_phone=event.contact_phone,
-        registration_deadline=ensure_utc(event.registration_deadline),
+        registration_deadline=deadline,
         waitlist_enabled=event.waitlist_enabled,
         organizer=OrganizerBrief(
             id=event.organizer.id,
@@ -187,11 +229,67 @@ def serialize_event_detail(
         ),
         saved_count=int(stats["saved_counts"].get(event.id, 0)),  # type: ignore[arg-type]
         checked_in_count=int(stats["checked_in_counts"].get(event.id, 0)),  # type: ignore[arg-type]
+        my_ticket_code=my_ticket_code,
+        my_waitlist_position=my_waitlist_position,
+        can_register=can_register,
+        can_manage=can_manage,
         cancellation_reason=event.cancellation_reason,
         cancelled_at=ensure_utc(event.cancelled_at),
         created_at=ensure_utc(event.created_at),  # type: ignore[arg-type]
         updated_at=ensure_utc(event.updated_at),  # type: ignore[arg-type]
     )
+
+
+def get_user_past_events(db: Session, user: User) -> list[PastEventRecordResponse]:
+    """Return events the user participated in that have ended or been marked completed."""
+    settings = get_settings()
+    now = utcnow()
+    regs = list(
+        db.scalars(
+            select(Registration)
+            .join(Event, Event.id == Registration.event_id)
+            .options(joinedload(Registration.event).joinedload(Event.category))
+            .where(
+                Registration.user_id == user.id,
+                Registration.status.in_(ACTIVE_SEAT_STATUSES),
+                or_(
+                    Event.status == EventStatus.COMPLETED,
+                    Event.event_end_at < now,
+                    (Event.event_end_at.is_(None) & (Event.event_start_at < now)),
+                ),
+            )
+            .order_by(desc(Event.event_start_at))
+        ).unique().all()
+    )
+
+    records: list[PastEventRecordResponse] = []
+    for reg in regs:
+        ev = reg.event
+        records.append(
+            PastEventRecordResponse(
+                event_id=ev.id,
+                title=ev.title,
+                cover_image_url=ev.cover_image_url,
+                short_description=ev.short_description,
+                event_start_at=ensure_utc(ev.event_start_at),  # type: ignore[arg-type]
+                event_end_at=ensure_utc(ev.event_end_at),
+                event_time_display=format_event_time_display(
+                    ev.event_start_at,
+                    ev.event_end_at,
+                    tz_name=settings.DISPLAY_TIMEZONE,
+                ),
+                category=CategoryBrief(slug=ev.category.slug, name=ev.category.name),
+                venue=ev.venue,
+                organization_name=ev.organization_name,
+                event_status=ev.status,
+                registration_status=reg.status,
+                ticket_code=reg.ticket_code,
+                attended=reg.status == RegistrationStatus.CHECKED_IN,
+                registered_at=ensure_utc(reg.registered_at),  # type: ignore[arg-type]
+                checked_in_at=ensure_utc(reg.checked_in_at),
+            )
+        )
+    return records
 
 
 def get_event_or_404(db: Session, event_id: int) -> Event:
@@ -233,6 +331,7 @@ def query_events_paginated(
     db: Session,
     *,
     category_ids: list[int] | None = None,
+    tags: list[str] | None = None,
     search: str | None = None,
     upcoming_only: bool = True,
     date_from: datetime | None = None,
@@ -258,6 +357,11 @@ def query_events_paginated(
     filters = [Event.status == EventStatus.PUBLISHED]
     if category_ids is not None:
         filters.append(Event.category_id.in_(category_ids))
+    if tags:
+        cleaned_tags = [t.strip().lower().replace(" ", "-") for t in tags if t.strip()]
+        if cleaned_tags:
+            tags_text = cast(Event.tags, String)
+            filters.append(or_(*(tags_text.ilike(f'%"{tag}"%') for tag in cleaned_tags)))
     if upcoming_only:
         filters.append(
             or_(
@@ -278,6 +382,7 @@ def query_events_paginated(
                 Event.long_description.ilike(pattern),
                 Event.organization_name.ilike(pattern),
                 Event.venue.ilike(pattern),
+                cast(Event.tags, String).ilike(pattern),
             )
         )
     if available_only:

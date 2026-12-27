@@ -1,19 +1,19 @@
-# CampusFlow Backend — Design Document
+# CampusFlow Backend — Architecture, Code & Design Reference
 
 ## 1. Problem & Goals
 
-Student chapters and clubs at VIT Vellore currently coordinate events across WhatsApp groups, Google Forms, and spreadsheets. CampusFlow unifies this into a single backend serving two primary personas:
+Student chapters and clubs at VIT Vellore currently coordinate events across WhatsApp groups, Google Forms, and spreadsheets. CampusFlow replaces that workflow with a structured backend organized around **three main tabs** (`Events`, `Publish`, `Profile`):
 
-1. **Students (e.g., Harshil)** — sign up with `@vitstudent.ac.in`, choose preferred topic categories during onboarding, discover upcoming events ranked by popularity (`For You` and category tabs), save events for later, and register in one click.
-2. **Organizers (e.g., Aiden)** — sign up with `@vitstudent.ac.in`, get **externally verified** before hosting, create rich workshop drafts (title, short + optional long description, date/time, separate links section, top cover image, contact details), publish when ready, and manage participants/attendance without spreadsheets.
+1. **Students (e.g., Harshil)** — sign up with `@vitstudent.ac.in` (name auto-extracted from email), select interest sub-tabs on first sign-in, browse upcoming events via `For You` (most registered first) and the five sub-tabs (`Workshop`, `Hackathon`, `Technical`, `Finance`, `Others`), search by keywords or predefined tags, open expanded event detail windows, save favorites, register with FIFO waitlist protection, and review/configure their Profile including past participated events.
+2. **Organizers (e.g., Aiden)** — sign up with `@vitstudent.ac.in`, receive **external verification** before unlocking the `Publish` tab, create rich workshop drafts (title, short + optional long description, date/time, predefined tags, separate links section, top cover image, contact details), publish when ready, and manage participants/check-ins/CSV exports without spreadsheets.
 
-Non-goals for this MVP: payment processing, native mobile push infrastructure, real-time WebSocket chat, and full university SSO integration (though extension points are cleanly designed).
+Non-goals for this MVP: payment processing, push notification workers, real-time chat, and university Google Workspace OAuth SSO (clean extension points are documented in Section 10).
 
 ---
 
-## 2. Architecture
+## 2. System Architecture
 
-The backend follows a clean layered FastAPI architecture separating HTTP concerns, validation contracts, business logic, and persistence:
+The backend follows a layered FastAPI architecture separating HTTP routing, validation schemas, business logic services, and SQLAlchemy ORM persistence:
 
 ```mermaid
 flowchart TD
@@ -24,15 +24,61 @@ flowchart TD
     API --> Routers["Versioned API Routers (app/api/v1/*)"]
     Routers --> Schemas["Pydantic v2 Schemas (app/schemas/*)"]
     Routers --> Services["Domain Services (app/services/*)"]
+    Routers --> Constants["Navigation & Tag Catalog (app/core/constants.py)"]
     Services --> Models["SQLAlchemy 2.0 Models (app/models/*)"]
     Services --> Uploads["Cover Image Storage (/uploads)"]
     Models --> DB["SQLite (dev) / PostgreSQL (prod)"]
 ```
 
-- **Routers** (`app/api/v1/`): Thin HTTP adapters for `auth`, `users`, `admin`, `categories`, `events`, `organizer`, and `registrations`.
-- **Schemas** (`app/schemas/`): Strict input/output contracts enforcing domain email rules, description length caps, URL scheme safety, and consistent card/detail payloads.
-- **Services** (`app/services/`): Encapsulates non-trivial logic (batched event card serialization without N+1 queries, registration/waitlist FIFO promotion, magic-byte image validation, formula-safe CSV export).
-- **Models** (`app/models/`): Declarative SQLAlchemy 2.0 schema with explicit foreign keys, check constraints, unique constraints, and composite indexes.
+### Repository Structure
+
+```text
+campusflow/
+├── alembic/                 # Database migration scripts (SQLite batch mode enabled)
+│   ├── env.py
+│   ├── script.py.mako
+│   └── versions/
+├── app/
+│   ├── api/
+│   │   ├── deps.py          # Bearer JWT auth, optional user, verified organizer, admin/API key guards
+│   │   └── v1/
+│   │       ├── router.py    # Mounts all v1 routers
+│   │       ├── navigation.py# Main tabs (Events, Publish, Profile), sub-tabs, predefined tags
+│   │       ├── auth.py      # Register (auto name extraction), login, user profile serializer
+│   │       ├── profile.py   # Unified Profile tab read/update (all 6 requested fields)
+│   │       ├── users.py     # User account, interests, saved events, registrations, past events
+│   │       ├── admin.py     # External organizer verification queue & allowlist
+│   │       ├── categories.py# 5 sub-tab categories & predefined tag catalog
+│   │       ├── events.py    # For You feed, filtered discovery, CRUD, cover upload, links, lifecycle, save
+│   │       ├── organizer.py # Organizer event list & analytics summary
+│   │       └── registrations.py # Register, cancel + waitlist promo, check-in, participants, CSV export
+│   ├── core/
+│   │   ├── config.py        # pydantic-settings .env configuration
+│   │   ├── constants.py     # Main tabs, 5 sub-tabs, predefined tags, tag validator/label formatter
+│   │   ├── security.py      # VIT domain check, email->name extraction, bcrypt, PyJWT, ticket codes, CSV sanitizer
+│   │   └── time_utils.py    # UTC normalization & IST bold-ready event_time_display formatting
+│   ├── db/
+│   │   ├── base.py          # SQLAlchemy DeclarativeBase
+│   │   ├── session.py       # Engine, SessionLocal, get_db, SQLite foreign keys pragma
+│   │   └── seed.py          # Idempotent seed + legacy category migration helper
+│   ├── models/
+│   │   ├── category.py      # Category
+│   │   ├── user.py          # User (with branch, year_of_study), UserInterest, ApprovedOrganizer
+│   │   ├── event.py         # Event, EventLink, EventStatus
+│   │   └── engagement.py    # SavedEvent, Registration, RegistrationStatus
+│   ├── schemas/             # Pydantic v2 request/response contracts
+│   ├── services/
+│   │   ├── events.py        # Batched card serialization, detail window serializer, past events query, tag/q filtering
+│   │   ├── registrations.py # Atomic seat check, FIFO waitlist promotion, check-in, safe CSV generation
+│   │   └── uploads.py       # MIME + size + magic-byte validation, UUID storage, stale file cleanup
+│   └── main.py              # FastAPI app factory, CORS, /uploads static mount, /health
+├── tests/                   # 16 isolated pytest end-to-end API tests
+├── uploads/                 # Runtime local storage for cover banners
+├── alembic.ini
+├── pyproject.toml
+├── requirements.txt
+└── requirements-dev.txt
+```
 
 ---
 
@@ -55,6 +101,8 @@ erDiagram
         string email UK
         string password_hash
         string full_name
+        string branch
+        int year_of_study
         string reg_number
         string phone
         string role
@@ -151,24 +199,44 @@ erDiagram
     }
 ```
 
-### Notable Constraints & Indexes
+### Constraints & Indexes
 - `users.email` unique + indexed; `users.organizer_verification_status` indexed for admin queues.
+- `users` check constraint: `year_of_study IS NULL OR (year_of_study >= 1 AND year_of_study <= 5)`.
 - `user_interests` unique constraint on `(user_id, category_id)`.
 - `events` check constraints: `length(short_description) <= 200`, `capacity IS NULL OR capacity > 0`.
-- `events` composite indexes: `(status, event_start_at)` and `(category_id, status)` for fast feed and tab filtering.
-- `saved_events` unique constraint on `(user_id, event_id)` guaranteeing idempotent bookmarks.
-- `registrations` unique constraint on `(event_id, user_id)` preventing duplicate rows per user/event; reactivating a cancelled row keeps history clean and avoids duplicate constraint errors.
+- `events` composite indexes: `(status, event_start_at)` and `(category_id, status)`.
+- `saved_events` unique constraint on `(user_id, event_id)` (idempotent bookmarks).
+- `registrations` unique constraint on `(event_id, user_id)` (re-registration after cancellation cleanly reactivates the existing row without constraint collisions).
 - `registrations` composite index `(event_id, status, registered_at)` for fast counts and FIFO waitlist promotion.
-- `registrations.ticket_code` unique + indexed for fast venue check-in lookup.
+- `registrations.ticket_code` unique + indexed for venue check-in lookup.
 - SQLite `PRAGMA foreign_keys=ON` enabled on every connection.
 
 ---
 
-## 4. Core Workflows
+## 4. Navigation Tabs, Sub-Tabs & Predefined Tags
 
-### 4.1 External Organizer Verification
+`GET /api/v1/navigation` returns the exact navigation schema, dynamically locking/unlocking tabs based on authentication and organizer verification state:
 
-Users register with `@vitstudent.ac.in`. Requesting `role="organizer"` **never** grants hosting permission by itself:
+- **Main Tabs**:
+  1. `events` (**Events**) — Always enabled.
+  2. `publish` (**Publish**) — Enabled only for externally verified organizers or admins.
+  3. `profile` (**Profile**) — Enabled for authenticated users.
+
+- **Event Sub-Tabs** (under `Events`):
+  - `for-you` (**For You**) — Personalized upcoming feed ranked by `registration_count DESC`, then `event_start_at ASC`.
+  - `workshop` (**Workshop**) — Suggested tags: `python`, `web-dev`, `ui-ux`, `ai-ml`, `cloud`, `robotics`, `hardware`, `git`, `beginners`.
+  - `hackathon` (**Hackathon**) — Suggested tags: `team-event`, `overnight`, `web3`, `ai-ml`, `fintech`, `hardware`, `open-innovation`, `prizes`.
+  - `technical` (**Technical**) — Suggested tags: `coding`, `systems`, `cybersecurity`, `ai-ml`, `data-science`, `competitive-programming`, `cloud`, `open-source`.
+  - `finance` (**Finance**) — Suggested tags: `investing`, `trading`, `fintech`, `startups`, `economics`, `personal-finance`, `quant`, `case-study`.
+  - `others` (**Others**) — Suggested tags: `networking`, `orientation`, `career`, `debate`, `design`, `community`, `cultural`, `sports`.
+
+Event creation/updates validate tags strictly against this predefined catalog (via `app/core/constants.py`). Both `?tag=<slug>` / `?tags=a,b` and free-text keyword search `?q=<term>` match event tags.
+
+---
+
+## 5. Core Workflows
+
+### 5.1 External Organizer Verification
 
 ```mermaid
 stateDiagram-v2
@@ -181,120 +249,202 @@ stateDiagram-v2
     pending --> rejected: Admin rejection
 ```
 
-- External verification can happen in two ways:
-  1. **Pre-approved allowlist** (`approved_organizers` DB table or `ORGANIZER_ALLOWLIST_EMAILS` env var), representing verified Student Welfare / chapter lead lists.
-  2. **Admin Verification API** (`/api/v1/admin/organizers/{user_id}/verify`), accessible either by an `admin` role JWT or an external system presenting `X-Admin-API-Key` (compared with `secrets.compare_digest`).
+### 5.2 Expanded Event Detail Window (`GET /api/v1/events/{event_id}`)
+Designed to populate the big detail modal/window in a single round-trip:
+- Header & media: `cover_image_url`, `title`, `organization_name`, `category`
+- Descriptions: `short_description` + full optional `long_description`
+- Schedule & location: `event_start_at`, `event_end_at`, IST-formatted `event_time_display`, `registration_deadline`, `venue`
+- Metadata: `tags`, labeled `tag_options`, separate `links` list, `contact_email`, `contact_phone`, `organizer`
+- Attendance & user state: `registration_count`, `waitlist_count`, `checked_in_count`, `saved_count`, `capacity`, `spots_remaining`, `is_full`, `is_saved`, `is_registered`, `my_registration_status`, `my_ticket_code`, `my_waitlist_position`, `can_register`, `can_manage`
 
-### 4.2 Event Lifecycle & Workshop Creation
+### 5.3 Profile Tab (`GET /api/v1/profile`, `PATCH /api/v1/profile`)
+1. **Name**: Automatically derived from `@vitstudent.ac.in` via `extract_name_from_vit_email()` (e.g., `harshil.patel2026@vitstudent.ac.in` → `"Harshil Patel"`) if omitted on signup; editable later. `extracted_name_from_email` is always returned.
+2. **Email**: Read-only login identity.
+3. **Branch**: Configurable string (e.g., `CSE`, `CSE (AI & ML)`, `ECE`, `MECH`).
+4. **Year of Study**: Configurable integer `1`–`5`.
+5. **Interests**: Sub-tab category slugs selected at first login/signup and editable inline or via `PUT /api/v1/users/me/interests`.
+6. **Past Events**: List of completed/ended events the user held `registered` or `checked_in` status for, with `attended`, `ticket_code`, `checked_in_at`, and IST `event_time_display`.
 
-- `draft` → `published` → `completed`
-- `draft` or `published` → `cancelled`
-- Publishing requires at least one contact detail (`contact_email` or `contact_phone`).
-- Draft events are visible only to the owning organizer (or an admin) and cannot be saved or registered for.
-- Published events cannot be hard-deleted by organizers — they are cancelled to preserve participant records and auditability.
-- Separate `event_links` table allows structured, labeled resources (`Starter Repo`, `Discord`, `Slides`, `Website`) manageable individually or via bulk update.
-
-### 4.3 "For You" Recommendation & Discovery Representation
-
-- `GET /api/v1/events/for-you` filters upcoming `published` events matching the authenticated student's selected `interest_categories` and orders by:
-  1. `registration_count DESC` (count of `registered` + `checked_in` seats) — **most registered events first**
-  2. `event_start_at ASC` as deterministic tie-breaker
-- If a user has no interests selected or zero matching upcoming events, `fallback_to_popular=true` (default) falls back to popular campus events and sets `fallback_used: true` with an explanatory `message` so the frontend can display a clear banner.
-- Every discovery card returns:
-  - `cover_image_url` (banner image at the top)
-  - `title` (head title)
-  - `short_description` (bounded base description)
-  - `event_start_at`, `event_end_at`, and `event_time_display` (e.g., `"Sat, 02 Jan 2027 · 10:00 AM – 1:00 PM IST"`, ready to display in **bold**)
-  - `category`, `venue`, `organization_name`, `registration_count`, `spots_remaining`, `is_full`, `is_saved`, `is_registered`, `my_registration_status`
-- Topic tabs (`GET /api/v1/events?category=<slug>`) support `technical`, `workshop`, `hackathon`, `seminar`, `cultural`, `sports`, and `other`.
-
-### 4.4 Registrations, Capacity, Waitlist & Check-in
-
-- Capacity checks run inside a transaction; on databases supporting row-level locks (PostgreSQL), `_lock_event_row` executes `SELECT ... FOR UPDATE` on the event row to prevent oversubscription races.
-- When `active_count >= capacity`:
-  - If `waitlist_enabled=true`, the user is added as `waitlisted` with a computed FIFO `waitlist_position`.
-  - Otherwise, returns `409 Conflict`.
-- When a confirmed participant cancels (or is removed by the organizer), the earliest `waitlisted` user (`registered_at ASC, id ASC`) is automatically promoted to `registered` in the same transaction, recording `promoted_from_waitlist_at`.
-- Organizers can check in attendees by registration ID or `ticket_code` (`CF-XXXXXXXX`) and export CSV lists where values starting with `=`, `+`, `-`, `@`, `\t`, or `\r` are prefixed with `'` to prevent spreadsheet formula injection.
+### 5.4 Registration, Capacity, Waitlist & Check-in
+- Capacity checks execute inside a DB transaction; on PostgreSQL, `_lock_event_row()` applies `SELECT ... FOR UPDATE`.
+- When full: if `waitlist_enabled=true`, assigns `waitlisted` status with FIFO `waitlist_position`; else returns `409 Conflict`.
+- On cancellation (or organizer removal) of a confirmed seat, the earliest `waitlisted` participant (`registered_at ASC, id ASC`) is automatically promoted inside the same transaction.
+- CSV exports neutralize formula injection by prefixing values starting with `=`, `+`, `-`, `@`, `\t`, or `\r` with `'`.
 
 ---
 
-## 5. API Structure
-
-Base prefix: `/api/v1` (plus `/health` and `/uploads/*`).
+## 6. Complete API Reference (`/api/v1`)
 
 | Method & Path | Auth | Purpose |
 |---|---|---|
 | `GET /health` | Public | Service & database health check |
-| `POST /api/v1/auth/register` | Public | Signup (`@vitstudent.ac.in`), initial interests, optional organizer request |
+| `GET /api/v1/navigation` | Optional User | Returns 3 main tabs (`Events`, `Publish`, `Profile`), sub-tabs, and predefined tags |
+| `POST /api/v1/auth/register` | Public | Signup (`@vitstudent.ac.in`), optional `full_name` (auto-extracted), `branch`, `year_of_study`, `interest_categories`, optional organizer request |
 | `POST /api/v1/auth/login` | Public | Authenticate & issue Bearer JWT |
-| `GET /api/v1/users/me` | User | Current profile, interests, organizer verification status |
-| `PATCH /api/v1/users/me` | User | Update profile details |
-| `PUT /api/v1/users/me/interests` | User | Replace preferred categories for `For You` |
-| `POST /api/v1/users/me/request-organizer` | User | Request organizer verification from an existing student account |
-| `GET /api/v1/users/me/saved-events` | User | List saved/bookmarked events |
-| `GET /api/v1/users/me/registrations` | User | List user's registrations with ticket codes & waitlist position |
-| `GET /api/v1/admin/organizers/pending` | Admin / Key | List pending organizer verification requests |
-| `POST /api/v1/admin/organizers/{user_id}/verify` | Admin / Key | Approve or reject an organizer |
-| `GET /api/v1/admin/allowlist` | Admin / Key | List externally pre-approved organizer emails |
-| `POST /api/v1/admin/allowlist` | Admin / Key | Add email to allowlist (auto-approves pending matching user) |
-| `DELETE /api/v1/admin/allowlist/{email}` | Admin / Key | Remove email from allowlist |
-| `GET /api/v1/categories` | Public | List topic tabs with upcoming published event counts |
+| `GET /api/v1/profile` | User | Unified Profile tab payload (all 6 fields + stats) |
+| `PATCH /api/v1/profile` | User | Update name, branch, year of study, phone, reg number, org name, and interests |
+| `GET /api/v1/users/me` | User | Account profile summary |
+| `PATCH /api/v1/users/me` | User | Update account profile fields |
+| `PUT /api/v1/users/me/interests` | User | Replace `For You` interest sub-tabs |
+| `POST /api/v1/users/me/request-organizer` | User | Request external organizer verification |
+| `GET /api/v1/users/me/saved-events` | User | Saved/bookmarked events |
+| `GET /api/v1/users/me/registrations` | User | User registrations with ticket codes & waitlist position |
+| `GET /api/v1/users/me/past-events` | User | Record of past/completed events participated in |
+| `GET /api/v1/categories` | Public | List 5 sub-tab categories with counts & `suggested_tags` |
+| `GET /api/v1/tags` | Public | List predefined tags (filterable by `?category=`) |
 | `GET /api/v1/events/for-you` | User | Personalized feed ordered by most registered first |
-| `GET /api/v1/events` | Optional User | Browse/filter events by category tab, search, dates, availability, sort |
+| `GET /api/v1/events` | Optional User | Filter by `category`, `tag`/`tags`, keyword `q`, date range, availability, sort |
 | `POST /api/v1/events` | Verified Org | Create draft (or publish immediately if valid) |
-| `GET /api/v1/events/{event_id}` | Optional User | Full event details (drafts restricted to owner/admin) |
-| `PATCH /api/v1/events/{event_id}` | Owner Org | Update event details and/or replace links |
+| `GET /api/v1/events/{event_id}` | Optional User | Full expanded detail window payload |
+| `PATCH /api/v1/events/{event_id}` | Owner Org | Update event fields / replace links |
 | `POST /api/v1/events/{event_id}/cover` | Owner Org | Upload validated cover image (JPEG/PNG/WebP) |
 | `POST /api/v1/events/{event_id}/links` | Owner Org | Add a link to the event links section |
 | `DELETE /api/v1/events/{event_id}/links/{link_id}` | Owner Org | Remove a link |
-| `POST /api/v1/events/{event_id}/publish` | Owner Org | Publish a draft event (requires contact info) |
-| `POST /api/v1/events/{event_id}/cancel` | Owner Org | Cancel an event with optional reason |
-| `POST /api/v1/events/{event_id}/complete` | Owner Org | Mark published event as completed |
+| `POST /api/v1/events/{event_id}/publish` | Owner Org | Publish draft (requires contact info) |
+| `POST /api/v1/events/{event_id}/cancel` | Owner Org | Cancel event with optional reason |
+| `POST /api/v1/events/{event_id}/complete` | Owner Org | Mark event completed |
 | `DELETE /api/v1/events/{event_id}` | Owner Org | Delete draft event (admins may delete any) |
 | `POST /api/v1/events/{event_id}/save` | User | Idempotently bookmark an event |
 | `DELETE /api/v1/events/{event_id}/save` | User | Remove bookmark |
 | `POST /api/v1/events/{event_id}/register` | User | Register or join FIFO waitlist |
-| `DELETE /api/v1/events/{event_id}/register` | User | Cancel registration (triggers FIFO waitlist promotion) |
+| `DELETE /api/v1/events/{event_id}/register` | User | Cancel registration (auto-promotes waitlist) |
 | `GET /api/v1/events/{event_id}/registrations` | Owner Org | Search/filter participants + summary counts |
-| `GET /api/v1/events/{event_id}/registrations/export` | Owner Org | Download spreadsheet-safe CSV |
-| `POST /api/v1/events/{event_id}/registrations/{reg_id}/check-in` | Owner Org | Mark attendee checked in |
-| `POST /api/v1/events/{event_id}/check-in-by-code` | Owner Org | Check in using ticket code (`CF-XXXXXXXX`) |
-| `DELETE /api/v1/events/{event_id}/registrations/{reg_id}` | Owner Org | Remove participant (triggers waitlist promotion) |
-| `GET /api/v1/organizer/events` | Verified Org | List organizer's own events across all statuses |
+| `GET /api/v1/events/{event_id}/registrations/export` | Owner Org | Download formula-safe CSV |
+| `POST /api/v1/events/{event_id}/registrations/{reg_id}/check-in` | Owner Org | Check in attendee by registration ID |
+| `POST /api/v1/events/{event_id}/check-in-by-code` | Owner Org | Check in attendee by ticket code |
+| `DELETE /api/v1/events/{event_id}/registrations/{reg_id}` | Owner Org | Remove participant (auto-promotes waitlist) |
+| `GET /api/v1/organizer/events` | Verified Org | Organizer's own events across all statuses |
 | `GET /api/v1/organizer/summary` | Verified Org | Dashboard metrics & check-in rate |
+| `GET /api/v1/admin/organizers/pending` | Admin / Key | List pending organizer requests |
+| `POST /api/v1/admin/organizers/{user_id}/verify` | Admin / Key | Approve or reject an organizer |
+| `GET /api/v1/admin/allowlist` | Admin / Key | List pre-approved organizer allowlist |
+| `POST /api/v1/admin/allowlist` | Admin / Key | Add email to allowlist (auto-approves pending match) |
+| `DELETE /api/v1/admin/allowlist/{email}` | Admin / Key | Remove email from allowlist |
 
 ---
 
-## 6. Key Design Decisions & Security
+## 7. Local Setup, Commands & Environment Variables
 
-1. **Exact `@vitstudent.ac.in` validation**: Emails are trimmed, lowercased, and matched strictly on the exact domain portion after the final `@` to reject spoofing like `user@vitstudent.ac.in.evil.com`.
-2. **External verification separated from signup**: Self-selecting `role="organizer"` never elevates privileges on its own; only an external allowlist or admin credential can approve hosting.
-3. **Avoided deprecated `passlib` on Python 3.14**: Used `bcrypt` directly with cost factor 12.
-4. **No N+1 queries on discovery cards**: `serialize_event_cards` fetches registration counts, waitlist counts, checked-in counts, saved counts, and current-user state in batched `GROUP BY` / `IN` queries.
-5. **Safe file uploads**: Multipart cover uploads verify declared MIME type, file size limit, **and actual image magic bytes** (PNG/JPEG/WebP), store under randomized UUID filenames (preventing path traversal), and clean up replaced local files.
-6. **Safe URL & CSV handling**: Event links accept only `http://` or `https://` schemes; CSV exports neutralize spreadsheet formula injection.
-7. **UTC storage, IST display**: All timestamps are normalized to UTC in persistence (`ensure_utc` guards against SQLite returning naive datetimes), while `event_time_display` formats cleanly for `Asia/Kolkata` (VIT Vellore).
-8. **Soft cancellation over destructive delete**: Cancelling events/registrations preserves records for auditability and waitlist handling.
+### Setup & Run
+
+```bash
+git clone <your-repo-url>
+cd campusflow
+python3 -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
+cp .env.example .env           # Update SECRET_KEY and ADMIN_API_KEY
+alembic upgrade head
+python -m app.db.seed          # Optional idempotent demo data
+uvicorn app.main:app --reload
+```
+
+- Swagger UI: `http://127.0.0.1:8000/docs`
+- ReDoc: `http://127.0.0.1:8000/redoc`
+- Health Check: `http://127.0.0.1:8000/health`
+- Run Tests: `pytest`
+
+### Environment Variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `APP_NAME` | `CampusFlow API` | FastAPI OpenAPI title |
+| `APP_ENV` | `development` | Environment name |
+| `DEBUG` | `true` (example) | Debug flag |
+| `API_V1_PREFIX` | `/api/v1` | Versioned API prefix |
+| `DATABASE_URL` | `sqlite:///./campusflow.db` | SQLAlchemy DB URL (`postgresql+psycopg://...` in prod) |
+| `AUTO_CREATE_TABLES` | `true` | Auto-create missing tables on startup |
+| `SECRET_KEY` | *(dev placeholder)* | JWT signing secret (change in production) |
+| `JWT_ALGORITHM` | `HS256` | JWT signing algorithm |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `1440` | Token TTL in minutes |
+| `ALLOWED_EMAIL_DOMAIN` | `vitstudent.ac.in` | Enforced email domain |
+| `ORGANIZER_ALLOWLIST_EMAILS` | `""` | Comma-separated pre-approved organizer emails |
+| `ADMIN_API_KEY` | *(dev placeholder)* | Key for `X-Admin-API-Key` external verification |
+| `UPLOAD_DIR` | `uploads` | Directory for uploaded cover images |
+| `MAX_UPLOAD_SIZE_MB` | `5` | Max upload size |
+| `DISPLAY_TIMEZONE` | `Asia/Kolkata` | Timezone for `event_time_display` |
+| `CORS_ORIGINS` | `http://localhost:3000,http://localhost:5173` | Allowed frontend origins |
+| `SHORT_DESCRIPTION_MAX_LENGTH` | `200` | Summary character limit |
+| `SEED_ADMIN_EMAIL` | `admin@vitstudent.ac.in` | Seeded admin email |
+| `SEED_ADMIN_PASSWORD` | `AdminChangeMe123!` | Seeded admin password |
+
+### Local Dev Seed Accounts (`python -m app.db.seed`)
+
+| Persona | Email | Password | Notes |
+|---|---|---|---|
+| Admin | `admin@vitstudent.ac.in` | `AdminChangeMe123!` | Admin role |
+| Aiden (Organizer) | `aiden.sharma2023@vitstudent.ac.in` | `Organizer123!` | Verified (`IEEE-VIT Student Chapter`), CSE Yr 4 |
+| Priya (Organizer) | `priya.nair2024@vitstudent.ac.in` | `Organizer123!` | Pending (`Robotics Club VIT`), MECH Yr 3 |
+| Harshil (Student) | `harshil.patel2026@vitstudent.ac.in` | `Student123!` | Interests: `workshop`, `technical`, CSE Yr 1, 1 past attended event |
+
+### Example API Requests
+
+```bash
+# Sign up (name automatically extracted from email as "Harshil Patel")
+curl -X POST http://127.0.0.1:8000/api/v1/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{
+    "email": "new.student2026@vitstudent.ac.in",
+    "password": "StrongPassword123!",
+    "branch": "CSE",
+    "year_of_study": 1,
+    "interest_categories": ["workshop", "finance"]
+  }'
+
+# Fetch navigation schema (3 main tabs, 5 sub-tabs, predefined tags)
+curl http://127.0.0.1:8000/api/v1/navigation
+
+# Filter by sub-tab and predefined tag
+curl "http://127.0.0.1:8000/api/v1/events?category=finance&tag=fintech"
+
+# Fetch unified Profile tab
+curl http://127.0.0.1:8000/api/v1/profile \
+  -H "Authorization: Bearer <USER_JWT>"
+
+# Update Profile tab fields
+curl -X PATCH http://127.0.0.1:8000/api/v1/profile \
+  -H "Authorization: Bearer <USER_JWT>" \
+  -H "Content-Type: application/json" \
+  -d '{"branch": "CSE (AI & ML)", "year_of_study": 2, "interest_categories": ["hackathon", "technical"]}'
+
+# Upload cover image & publish event
+curl -X POST http://127.0.0.1:8000/api/v1/events/<EVENT_ID>/cover \
+  -H "Authorization: Bearer <ORGANIZER_JWT>" \
+  -F "file=@poster.png"
+```
 
 ---
 
-## 7. Assumptions
+## 8. Key Design Decisions & Security Controls
 
-- Single campus deployment (VIT Vellore), defaulting display formatting to `Asia/Kolkata` (`IST`).
-- Email ownership verification (sending confirmation links / OTP via `@vitstudent.ac.in` inbox or Google OAuth Workspace SSO) is deferred out of this local backend MVP; domain format is enforced strictly at the API boundary.
-- Each event belongs to one primary category tab (plus optional free-form `tags` for finer discovery).
-- An event's cover image is either an uploaded local image (`/uploads/...`) or a trusted HTTPS URL.
-- Free campus events (no ticketing payments or refunds).
-- Waitlist notifications (email/WhatsApp/push on auto-promotion) are represented by returning `promoted_user_email` / `promoted_registration_id` so an external notification worker can hook in cleanly.
+1. **Exact `@vitstudent.ac.in` domain validation** prevents external domains and subdomain spoofing (`user@vitstudent.ac.in.evil.com`).
+2. **External organizer verification separated from signup** so requesting organizer access never elevates privileges on its own; admin API key checks use `secrets.compare_digest`.
+3. **Curated predefined tag catalog** ensures clean filtering across sub-tabs and keyword search without arbitrary duplicate tags.
+4. **Cross-dialect tag search** uses `cast(Event.tags, String).ilike(...)` so tag filtering and keyword search behave identically on SQLite and PostgreSQL.
+5. **Batched event card queries** eliminate N+1 query overhead on `For You` and category feeds.
+6. **Direct `bcrypt` hashing** avoids deprecated `passlib` issues on Python 3.14.
+7. **Binary magic-byte image checks** reject spoofed file extensions and enforce randomized UUID filenames plus stale local file cleanup.
+8. **Safe URLs & CSV export**: links accept only `http`/`https`; CSV cells neutralize spreadsheet formula injection.
+9. **UTC storage, IST display**: `ensure_utc()` prevents SQLite naive/aware comparison errors while `event_time_display` renders cleanly in `Asia/Kolkata`.
+10. **Soft cancellation over hard delete** preserves attendee history and waitlist consistency.
 
 ---
 
-## 8. Future Production Enhancements
+## 9. Assumptions
 
-- **PostgreSQL + PgBouncer** for full multi-writer concurrency (`SELECT ... FOR UPDATE` is already wired for non-SQLite dialects).
-- **Email/OAuth Verification** using Google Workspace SSO scoped to `hd=vitstudent.ac.in` or transactional OTP verification.
-- **Object Storage (S3 / Cloudflare R2)** with presigned uploads and CDN delivery instead of local disk `/uploads`.
-- **Async Notifications** (Celery/ARQ worker sending emails/push alerts on registration confirmation, waitlist promotion, and event cancellation/reminders).
-- **Rate Limiting & Audit Logs** for auth endpoints and admin verification actions.
-- **Refresh Tokens / Token Revocation** for tighter session control.
+- Single-campus deployment (VIT Vellore), formatting times in `Asia/Kolkata` (`IST`).
+- Real email inbox verification / Google OAuth (`hd=vitstudent.ac.in`) is deferred outside this MVP; domain format is enforced strictly at the API boundary.
+- Each event belongs to one primary sub-tab (`workshop`, `hackathon`, `technical`, `finance`, or `others`) plus zero or more predefined tags.
+- Free campus events (no payment processing).
+- Name extraction assumes VIT-style email local parts separated by `.`, `_`, or `-` with optional trailing batch digits (e.g., `first.last2026@vitstudent.ac.in`).
+- Waitlist promotion returns `promoted_user_email` / `promoted_registration_id` so an external notification worker can dispatch emails/alerts.
+
+---
+
+## 10. Future Production Roadmap
+
+- PostgreSQL + PgBouncer (`SELECT ... FOR UPDATE` already wired for non-SQLite dialects).
+- Google Workspace SSO (`hd=vitstudent.ac.in`) or email OTP verification.
+- Object storage (S3 / Cloudflare R2) with presigned uploads and CDN delivery.
+- Async notification workers for registration confirmations, waitlist promotions, and reminders.
+- Rate limiting, refresh tokens, and persistent admin audit logs.

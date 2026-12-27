@@ -9,7 +9,13 @@ from app.schemas.user import UserProfileResponse
 class RegisterRequest(BaseModel):
     email: str = Field(..., examples=["harshil.patel2026@vitstudent.ac.in"])
     password: str = Field(..., min_length=8, max_length=128)
-    full_name: str = Field(..., min_length=2, max_length=120)
+    full_name: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Optional. If omitted, automatically extracted from the @vitstudent.ac.in email.",
+    )
+    branch: str | None = Field(default=None, max_length=100, examples=["CSE"])
+    year_of_study: int | None = Field(default=None, ge=1, le=5, examples=[1])
     reg_number: str | None = Field(default=None, max_length=32, examples=["26BCE0123"])
     phone: str | None = Field(default=None, max_length=32)
     role: Literal["student", "organizer"] = Field(
@@ -28,8 +34,8 @@ class RegisterRequest(BaseModel):
     )
     interest_categories: list[str] = Field(
         default_factory=list,
-        description="Category slugs selected at signup to power the personalized 'For You' feed.",
-        examples=[["technical", "workshop"]],
+        description="Sub-tab slugs selected at first signup to power the personalized 'For You' feed.",
+        examples=[["workshop", "technical"]],
     )
 
     @field_validator("email")
@@ -37,13 +43,13 @@ class RegisterRequest(BaseModel):
     def validate_vit_email(cls, value: str) -> str:
         return normalize_and_validate_vit_email(value)
 
-    @field_validator("full_name")
+    @field_validator("full_name", "branch", "organization_name")
     @classmethod
-    def strip_name(cls, value: str) -> str:
+    def strip_optional(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         cleaned = value.strip()
-        if len(cleaned) < 2:
-            raise ValueError("Full name must be at least 2 characters.")
-        return cleaned
+        return cleaned or None
 
     @field_validator("reg_number")
     @classmethod
@@ -51,14 +57,6 @@ class RegisterRequest(BaseModel):
         if value is None:
             return None
         cleaned = value.strip().upper()
-        return cleaned or None
-
-    @field_validator("organization_name")
-    @classmethod
-    def strip_org(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = value.strip()
         return cleaned or None
 
     @field_validator("interest_categories")

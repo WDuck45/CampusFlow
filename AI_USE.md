@@ -8,22 +8,23 @@ This file documents how AI assistance was used while designing, implementing, te
 ## Where and How AI Was Used
 
 1. **Architecture & Requirements Breakdown**
-   - Translated the CampusFlow problem statement and user personas (Harshil & Aiden) into a structured backend plan: FastAPI + SQLAlchemy 2.0 + Alembic + Pydantic v2 + SQLite (PostgreSQL-ready).
-   - Modeled the external organizer verification workflow (`pending` / `approved` / `rejected` + external allowlist + `X-Admin-API-Key`), event lifecycle (`draft` / `published` / `cancelled` / `completed`), and personalized `For You` ranking logic.
+   - Translated the CampusFlow problem statement, user personas (Harshil & Aiden), and subsequent tab/profile refinements into a structured FastAPI + SQLAlchemy 2.0 + Alembic + Pydantic v2 backend.
+   - Modeled the 3 main tabs (`Events`, `Publish`, `Profile`), the 5 event sub-tabs (`Workshop`, `Hackathon`, `Technical`, `Finance`, `Others`), the predefined tag taxonomy, external organizer verification workflow, event lifecycle, and personalized `For You` ranking logic.
 
 2. **Code Scaffolding & Implementation**
-   - Generated the modular project structure (`app/core`, `app/db`, `app/models`, `app/schemas`, `app/services`, `app/api/v1`, `alembic`).
-   - Implemented security and validation helpers: strict `@vitstudent.ac.in` domain validation, `bcrypt` password hashing, `PyJWT` token handling, constant-time admin API key verification, magic-byte validation for cover image uploads, URL scheme filtering, and CSV formula-injection neutralization.
-   - Implemented registration logic with capacity enforcement, duplicate guards, ticket codes (`CF-XXXXXXXX`), cancellation reactivation, and FIFO waitlist auto-promotion.
-   - Created the idempotent seed script (`app/db/seed.py`) with sample categories, demo accounts, and events.
+   - Generated the modular project layout under `app/` (`core`, `db`, `models`, `schemas`, `services`, `api/v1`) and `alembic/`.
+   - Implemented security and validation helpers: strict `@vitstudent.ac.in` domain validation, automatic name extraction from VIT email addresses, `bcrypt` password hashing, `PyJWT` token handling, constant-time admin API key verification, predefined tag validation, magic-byte cover image upload checks, URL scheme filtering, and CSV formula-injection neutralization.
+   - Implemented the unified Profile tab (`branch`, `year_of_study`, `interests`, `past_events`), expanded event detail modal payloads, capacity/FIFO waitlist auto-promotion, venue check-in by ticket code, and idempotent seeding with legacy category migration.
 
 3. **Database Migrations & Automated Testing**
-   - Configured Alembic (`alembic.ini`, `alembic/env.py`) with SQLite batch mode and generated/verified the initial schema migration.
-   - Wrote the `pytest` test suite (`tests/`) covering auth & domain checks, external organizer verification, event validation & lifecycle, `For You` ranking & bookmarks, cover image uploads & link management, waitlist promotion, check-in, CSV export, and organizer dashboard summaries.
-   - Executed tests and fixed configuration issues encountered (e.g., adding `pythonpath = ["."]` to `pyproject.toml` for clean test discovery).
+   - Configured Alembic with SQLite batch mode and generated/applied both schema migrations (initial schema and `users.branch` / `users.year_of_study`).
+   - Wrote and executed the `pytest` suite (`tests/` — 16 tests) covering auth, domain enforcement, external organizer verification, navigation & sub-tabs, predefined tags, expanded event details, Profile tab configuration & past events, uploads, links, waitlists, check-in, CSV export, and organizer summaries.
+   - Diagnosed and fixed issues caught during testing (such as `pythonpath` discovery in `pyproject.toml` and moving `get_settings()` inside `create_app()` for dynamic static-upload mounting).
 
 4. **Documentation**
-   - Drafted `README.md`, `DESIGN.md` (including Mermaid architecture, ER, and state diagrams), and this `AI_USE.md`.
+   - Structured `README.md` as a concise, code-free technical explanation.
+   - Consolidated all architecture diagrams, ER diagram, folder structure, API reference, setup commands, environment variables, example requests, design decisions, and assumptions into `DESIGN.md`.
+   - Maintained this `AI_USE.md`.
 
 ## Notes for Review Before Production Deployment
 - Replace default placeholder secrets (`SECRET_KEY`, `ADMIN_API_KEY`, and seeded passwords) in `.env` with strong production values.

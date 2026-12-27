@@ -24,6 +24,26 @@ def normalize_and_validate_vit_email(email: str, allowed_domain: str | None = No
     return cleaned
 
 
+def extract_name_from_vit_email(email: str) -> str:
+    """Derive a clean display name from a VIT email local part.
+
+    Examples:
+        'harshil.patel2026@vitstudent.ac.in' -> 'Harshil Patel'
+        'aiden_sharma23@vitstudent.ac.in'    -> 'Aiden Sharma'
+        'meera2025@vitstudent.ac.in'         -> 'Meera'
+    """
+    local_part = email.strip().lower().split("@", 1)[0]
+    # Remove batch years / trailing numeric suffixes from each segment
+    raw_parts = re.split(r"[._\-]+", local_part)
+    words: list[str] = []
+    for part in raw_parts:
+        stripped = re.sub(r"\d+$", "", part).strip()
+        stripped = re.sub(r"\d+", "", stripped).strip()
+        if stripped:
+            words.append(stripped.capitalize())
+    return " ".join(words) if words else "VIT Student"
+
+
 def hash_password(password: str) -> str:
     password_bytes = password.encode("utf-8")
     salt = bcrypt.gensalt(rounds=12)

@@ -1,5 +1,11 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class TagOptionResponse(BaseModel):
+    slug: str
+    label: str
+    categories: list[str] = Field(default_factory=list)
 
 
 class CategoryResponse(BaseModel):
@@ -11,6 +17,29 @@ class CategoryResponse(BaseModel):
     description: str | None = None
     display_order: int
     upcoming_event_count: int = 0
+    suggested_tags: list[TagOptionResponse] = Field(default_factory=list)
+
+
+class MainTabResponse(BaseModel):
+    slug: str
+    name: str
+    description: str
+    enabled: bool = True
+    locked_reason: str | None = None
+
+
+class SubTabResponse(BaseModel):
+    slug: str
+    name: str
+    description: str | None = None
+    upcoming_event_count: int = 0
+    suggested_tags: list[TagOptionResponse] = Field(default_factory=list)
+
+
+class NavigationResponse(BaseModel):
+    main_tabs: list[MainTabResponse]
+    event_sub_tabs: list[SubTabResponse]
+    predefined_tags: list[TagOptionResponse]
 
 
 class PaginationMeta(BaseModel):

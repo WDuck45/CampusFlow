@@ -123,9 +123,21 @@ def get_for_you_feed(
 def list_events(
     category: str | None = Query(
         default=None,
-        description="Filter by topic tab slug, e.g. 'technical', 'workshop', 'other'.",
+        description="Filter by sub-tab slug: 'workshop', 'hackathon', 'technical', 'finance', 'others'.",
     ),
-    q: str | None = Query(default=None, max_length=120, description="Search title, description, club, or venue."),
+    tag: str | None = Query(
+        default=None,
+        description="Filter by a single predefined tag (e.g. 'python', 'fintech').",
+    ),
+    tags: list[str] | None = Query(
+        default=None,
+        description="Filter by one or more predefined tags (matches events containing any selected tag).",
+    ),
+    q: str | None = Query(
+        default=None,
+        max_length=120,
+        description="Search title, descriptions, tags, club, or venue.",
+    ),
     upcoming_only: bool = Query(default=True),
     date_from: datetime | None = Query(default=None),
     date_to: datetime | None = Query(default=None),
@@ -141,9 +153,17 @@ def list_events(
         cat = get_category_by_slug_or_400(db, category)
         category_ids = [cat.id]
 
+    selected_tags: list[str] = []
+    if tag and tag.strip():
+        selected_tags.append(tag.strip())
+    if tags:
+        for raw in tags:
+            selected_tags.extend(part.strip() for part in raw.split(",") if part.strip())
+
     items, total = query_events_paginated(
         db,
         category_ids=category_ids,
+        tags=selected_tags or None,
         search=q,
         upcoming_only=upcoming_only,
         date_from=date_from,

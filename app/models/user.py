@@ -3,6 +3,7 @@ from enum import Enum
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     Enum as SAEnum,
     ForeignKey,
@@ -32,11 +33,19 @@ class OrganizerVerificationStatus(str, Enum):
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "year_of_study IS NULL OR (year_of_study >= 1 AND year_of_study <= 5)",
+            name="ck_user_year_of_study_range",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    branch: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    year_of_study: Mapped[int | None] = mapped_column(Integer, nullable=True)
     reg_number: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
 

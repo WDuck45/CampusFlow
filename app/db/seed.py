@@ -10,7 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.security import generate_ticket_code, hash_password
+from app.core.constants import EVENT_SUBTABS
+from app.core.security import extract_name_from_vit_email, generate_ticket_code, hash_password
 from app.core.time_utils import utcnow
 from app.db.base import Base
 from app.db.session import SessionLocal, engine
@@ -29,26 +30,56 @@ from app.models import (
     UserRole,
 )
 
-DEFAULT_CATEGORIES = [
-    ("technical", "Technical", "Coding talks, systems deep-dives, AI/ML, and engineering events.", 1),
-    ("workshop", "Workshop", "Hands-on guided sessions to build real skills and projects.", 2),
-    ("hackathon", "Hackathon", "Team sprints, buildathons, and overnight product challenges.", 3),
-    ("seminar", "Seminar", "Guest lectures, research colloquiums, and career panels.", 4),
-    ("cultural", "Cultural", "Music, dance, drama, arts, and club fests across campus.", 5),
-    ("sports", "Sports", "Tournaments, fitness drives, and inter-hostel leagues.", 6),
-    ("other", "Other", "Community meetups, orientations, and general campus announcements.", 99),
-]
+LEGACY_CATEGORY_MAP = {
+    "other": "others",
+    "seminar": "others",
+    "cultural": "others",
+    "sports": "others",
+}
 
 
 def seed_categories(db: Session) -> dict[str, Category]:
+    """Ensure the 5 canonical sub-tabs exist and remap any legacy category slugs to 'others'."""
     by_slug: dict[str, Category] = {}
-    for slug, name, description, order in DEFAULT_CATEGORIES:
-        cat = db.scalar(select(Category).where(Category.slug == slug))
+    for tab in EVENT_SUBTABS:
+        cat = db.scalar(select(Category).where(Category.slug == tab["slug"]))
         if cat is None:
-            cat = Category(slug=slug, name=name, description=description, display_order=order)
+            cat = Category(
+                slug=tab["slug"],
+                name=tab["name"],
+                description=tab["description"],
+                display_order=tab["display_order"],
+            )
             db.add(cat)
             db.flush()
-        by_slug[slug] = cat
+        else:
+            cat.name = tab["name"]
+            cat.description = tab["description"]
+            cat.display_order = tab["display_order"]
+        by_slug[tab["slug"]] = cat
+
+    others_cat = by_slug["others"]
+    for old_slug, new_slug in LEGACY_CATEGORY_MAP.items():
+        old_cat = db.scalar(select(Category).where(Category.slug == old_slug))
+        if old_cat is None:
+            continue
+        target_cat = by_slug[new_slug] if new_slug in by_slug else others_cat
+        for ev in db.scalars(select(Event).where(Event.category_id == old_cat.id)).all():
+            ev.category_id = target_cat.id
+        for ui in db.scalars(select(UserInterest).where(UserInterest.category_id == old_cat.id)).all():
+            dup = db.scalar(
+                select(UserInterest).where(
+                    UserInterest.user_id == ui.user_id,
+                    UserInterest.category_id == target_cat.id,
+                )
+            )
+            if dup is None:
+                ui.category_id = target_cat.id
+            else:
+                db.delete(ui)
+        db.flush()
+        db.delete(old_cat)
+
     return by_slug
 
 
@@ -57,7 +88,9 @@ def _get_or_create_user(
     *,
     email: str,
     password: str,
-    full_name: str,
+    full_name: str | None = None,
+    branch: str | None = None,
+    year_of_study: int | None = None,
     role: UserRole,
     reg_number: str | None = None,
     phone: str | None = None,
@@ -68,11 +101,17 @@ def _get_or_create_user(
 ) -> User:
     user = db.scalar(select(User).where(User.email == email))
     if user is not None:
+        if user.branch is None and branch is not None:
+            user.branch = branch
+        if user.year_of_study is None and year_of_study is not None:
+            user.year_of_study = year_of_study
         return user
     user = User(
         email=email,
         password_hash=hash_password(password),
-        full_name=full_name,
+        full_name=full_name or extract_name_from_vit_email(email),
+        branch=branch,
+        year_of_study=year_of_study,
         reg_number=reg_number,
         phone=phone,
         role=role,
@@ -119,6 +158,9 @@ def _ensure_event(
 ) -> Event:
     existing = db.scalar(select(Event).where(Event.title == title))
     if existing is not None:
+        # Keep seeded tags aligned with predefined tag catalog
+        if not existing.tags or any(t not in tags for t in existing.tags):
+            existing.tags = tags
         return existing
 
     base_day = (utcnow() + timedelta(days=start_offset_days)).replace(
@@ -142,7 +184,7 @@ def _ensure_event(
         waitlist_enabled=True,
         tags=tags,
         status=status,
-        published_at=utcnow() if status == EventStatus.PUBLISHED else None,
+        published_at=utcnow() if status in (EventStatus.PUBLISHED, EventStatus.COMPLETED) else None,
     )
     db.add(event)
     db.flush()
@@ -151,7 +193,13 @@ def _ensure_event(
     return event
 
 
-def _ensure_registration(db: Session, event: Event, user: User) -> None:
+def _ensure_registration(
+    db: Session,
+    event: Event,
+    user: User,
+    *,
+    status: RegistrationStatus = RegistrationStatus.REGISTERED,
+) -> None:
     exists = db.scalar(
         select(Registration).where(
             Registration.event_id == event.id, Registration.user_id == user.id
@@ -162,8 +210,9 @@ def _ensure_registration(db: Session, event: Event, user: User) -> None:
             Registration(
                 event_id=event.id,
                 user_id=user.id,
-                status=RegistrationStatus.REGISTERED,
+                status=status,
                 ticket_code=generate_ticket_code(),
+                checked_in_at=utcnow() - timedelta(days=10) if status == RegistrationStatus.CHECKED_IN else None,
             )
         )
 
@@ -174,7 +223,6 @@ def seed_all() -> None:
     with SessionLocal() as db:
         categories = seed_categories(db)
 
-        # External organizer allowlist entry for Aiden
         aiden_email = "aiden.sharma2023@vitstudent.ac.in"
         if db.scalar(select(ApprovedOrganizer).where(ApprovedOrganizer.email == aiden_email)) is None:
             db.add(
@@ -191,6 +239,8 @@ def seed_all() -> None:
             email=settings.SEED_ADMIN_EMAIL.lower(),
             password=settings.SEED_ADMIN_PASSWORD,
             full_name="CampusFlow Admin",
+            branch="CSE",
+            year_of_study=4,
             role=UserRole.ADMIN,
             organization_name="CampusFlow Core Team",
             verification_status=OrganizerVerificationStatus.APPROVED,
@@ -202,6 +252,8 @@ def seed_all() -> None:
             email=aiden_email,
             password="Organizer123!",
             full_name="Aiden Sharma",
+            branch="CSE",
+            year_of_study=4,
             reg_number="23BCE0412",
             phone="+91-9876543210",
             role=UserRole.ORGANIZER,
@@ -215,6 +267,8 @@ def seed_all() -> None:
             email="priya.nair2024@vitstudent.ac.in",
             password="Organizer123!",
             full_name="Priya Nair",
+            branch="MECH",
+            year_of_study=3,
             reg_number="24BME0218",
             role=UserRole.ORGANIZER,
             organization_name="Robotics Club VIT",
@@ -226,7 +280,8 @@ def seed_all() -> None:
             db,
             email="harshil.patel2026@vitstudent.ac.in",
             password="Student123!",
-            full_name="Harshil Patel",
+            branch="CSE",
+            year_of_study=1,
             reg_number="26BCE0119",
             role=UserRole.STUDENT,
         )
@@ -239,11 +294,19 @@ def seed_all() -> None:
                 email=f"student{i}@vitstudent.ac.in",
                 password="Student123!",
                 full_name=name,
+                branch=branch,
+                year_of_study=year,
                 reg_number=f"25BCE0{100 + i}",
                 role=UserRole.STUDENT,
             )
-            for i, name in enumerate(
-                ["Ananya Rao", "Rohan Kulkarni", "Meera Iyer", "Kabir Mehta"], start=1
+            for i, (name, branch, year) in enumerate(
+                [
+                    ("Ananya Rao", "CSE", 2),
+                    ("Rohan Kulkarni", "ECE", 2),
+                    ("Meera Iyer", "IT", 3),
+                    ("Kabir Mehta", "CSE", 2),
+                ],
+                start=1,
             )
         ]
 
@@ -265,7 +328,7 @@ def seed_all() -> None:
             contact_email="events@ieeevit.org",
             contact_phone="+91-9876543210",
             capacity=60,
-            tags=["python", "fastapi", "backend"],
+            tags=["python", "web-dev", "cloud"],
             links=[
                 ("Starter Repo", "https://github.com/ieee-vit/fastapi-workshop"),
                 ("Chapter Website", "https://ieeevit.org"),
@@ -290,8 +353,52 @@ def seed_all() -> None:
             contact_email="events@ieeevit.org",
             contact_phone=None,
             capacity=200,
-            tags=["ai", "ml", "rag"],
+            tags=["ai-ml", "data-science", "systems"],
             links=[("Slides Preview", "https://example.com/rag-slides")],
+        )
+
+        ev_hack = _ensure_event(
+            db,
+            organizer=aiden,
+            category=categories["hackathon"],
+            title="VIT BuildSprint 24H Hackathon",
+            short_description="Overnight team hackathon focused on AI, FinTech, and open-innovation prototypes.",
+            long_description=(
+                "Form teams of 2-4 students and ship a working prototype in 24 hours. Mentors from alumni "
+                "startups will review architectures overnight, with prizes across three tracks."
+            ),
+            start_offset_days=9,
+            start_hour_utc=12,
+            duration_hours=24,
+            venue="Anna Auditorium",
+            cover_image_url="https://images.unsplash.com/photo-1504384308090-c894fdcc538d?w=1200",
+            contact_email="buildsprint@ieeevit.org",
+            contact_phone="+91-9876543210",
+            capacity=240,
+            tags=["team-event", "overnight", "fintech", "ai-ml", "prizes"],
+            links=[("Problem Tracks", "https://example.com/buildsprint-tracks")],
+        )
+
+        ev_finance = _ensure_event(
+            db,
+            organizer=aiden,
+            category=categories["finance"],
+            title="FinTech & Quant Investing Primer",
+            short_description="Intro to algorithmic markets, startup valuation, and personal finance for engineers.",
+            long_description=(
+                "Explore how software engineers contribute to modern quantitative finance and FinTech products, "
+                "followed by a live portfolio case study."
+            ),
+            start_offset_days=7,
+            start_hour_utc=10,
+            duration_hours=2,
+            venue="TT Gallery 2",
+            cover_image_url="https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?w=1200",
+            contact_email="finance@vitcampusflow.in",
+            contact_phone=None,
+            capacity=120,
+            tags=["fintech", "investing", "quant", "personal-finance"],
+            links=[("Case Study PDF", "https://example.com/quant-primer")],
         )
 
         ev_git = _ensure_event(
@@ -309,14 +416,14 @@ def seed_all() -> None:
             contact_email="events@ieeevit.org",
             contact_phone="+91-9876543210",
             capacity=80,
-            tags=["git", "opensource", "beginners"],
+            tags=["git", "beginners"],
             links=[("Git Cheatsheet", "https://education.github.com/git-cheat-sheet-education.pdf")],
         )
 
         ev_meetup = _ensure_event(
             db,
             organizer=aiden,
-            category=categories["other"],
+            category=categories["others"],
             title="Freshers Tech Community Mixer",
             short_description="Meet senior mentors, explore campus clubs, and find your first project team.",
             long_description="Casual evening mixer with Q&A booths from technical and design communities.",
@@ -328,8 +435,28 @@ def seed_all() -> None:
             contact_email="community@vitcampusflow.in",
             contact_phone=None,
             capacity=None,
-            tags=["networking", "freshers"],
+            tags=["networking", "community"],
             links=[],
+        )
+
+        ev_past = _ensure_event(
+            db,
+            organizer=aiden,
+            category=categories["workshop"],
+            title="Linux & CLI Productivity Bootcamp",
+            short_description="Completed hands-on intro to shell scripting, SSH, and developer tooling.",
+            long_description="Past orientation bootcamp for first-year CSE and IT students.",
+            start_offset_days=-10,
+            start_hour_utc=6,
+            duration_hours=2,
+            venue="SJT 305",
+            cover_image_url="https://images.unsplash.com/photo-1629654297299-c8506221ca97?w=1200",
+            contact_email="events@ieeevit.org",
+            contact_phone="+91-9876543210",
+            capacity=60,
+            tags=["beginners", "cloud"],
+            links=[],
+            status=EventStatus.COMPLETED,
         )
 
         _ensure_event(
@@ -347,20 +474,26 @@ def seed_all() -> None:
             contact_email="events@ieeevit.org",
             contact_phone=None,
             capacity=50,
-            tags=["docker", "devops"],
+            tags=["cloud", "python"],
             links=[],
             status=EventStatus.DRAFT,
         )
 
-        # Populate registrations so Popular / For You ordering is immediately visible
         for student in extra_students:
-            _ensure_registration(db, ev_fastapi, student)  # 4 registrations
+            _ensure_registration(db, ev_fastapi, student)
         for student in extra_students[:3]:
-            _ensure_registration(db, ev_llm, student)  # 3 registrations
-        for student in extra_students[:1]:
-            _ensure_registration(db, ev_git, student)  # 1 registration
+            _ensure_registration(db, ev_llm, student)
         for student in extra_students[:2]:
-            _ensure_registration(db, ev_meetup, student)  # 2 registrations
+            _ensure_registration(db, ev_hack, student)
+        for student in extra_students[:2]:
+            _ensure_registration(db, ev_finance, student)
+        for student in extra_students[:1]:
+            _ensure_registration(db, ev_git, student)
+        for student in extra_students[:2]:
+            _ensure_registration(db, ev_meetup, student)
+
+        # Past event attendance record for Harshil's Profile tab
+        _ensure_registration(db, ev_past, harshil, status=RegistrationStatus.CHECKED_IN)
 
         if (
             db.scalar(

@@ -20,11 +20,12 @@ from app.schemas.event import EventCardResponse
 from app.schemas.registration import MyRegistrationResponse
 from app.schemas.user import (
     OrganizerVerificationRequestBody,
+    PastEventRecordResponse,
     UpdateInterestsRequest,
     UserProfileResponse,
     UserUpdateRequest,
 )
-from app.services.events import serialize_event_cards
+from app.services.events import get_user_past_events, serialize_event_cards
 from app.services.registrations import compute_waitlist_position
 
 router = APIRouter(prefix="/users", tags=["Users"])
@@ -175,3 +176,12 @@ def get_my_registrations(
             )
         )
     return results
+
+
+@router.get("/me/past-events", response_model=list[PastEventRecordResponse])
+def get_my_past_events(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[PastEventRecordResponse]:
+    """Return past or completed events the user participated in."""
+    return get_user_past_events(db, current_user)

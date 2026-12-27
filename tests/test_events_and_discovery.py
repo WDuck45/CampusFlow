@@ -106,7 +106,7 @@ def test_for_you_feed_ranking_by_registrations_and_tabs(client, verified_organiz
     ev_other_huge = client.post(
         "/api/v1/events",
         headers=org_headers,
-        json=make_event_payload(title="Other Huge", category_slug="other"),
+        json=make_event_payload(title="Other Huge", category_slug="others"),
     ).json()
 
     students = [
@@ -148,7 +148,7 @@ def test_for_you_feed_ranking_by_registrations_and_tabs(client, verified_organiz
     assert "IST" in items[0]["event_time_display"]
 
     # Tabs work cleanly
-    other_tab = client.get("/api/v1/events?category=other", headers=h_headers).json()
+    other_tab = client.get("/api/v1/events?category=others", headers=h_headers).json()
     assert [e["title"] for e in other_tab["items"]] == ["Other Huge"]
 
     # Bookmark / save flow is idempotent
@@ -167,7 +167,7 @@ def test_for_you_feed_ranking_by_registrations_and_tabs(client, verified_organiz
     client.put(
         "/api/v1/users/me/interests",
         headers=h_headers,
-        json={"interest_categories": ["other"]},
+        json={"interest_categories": ["others"]},
     )
     updated_feed = client.get("/api/v1/events/for-you", headers=h_headers).json()
     assert [e["title"] for e in updated_feed["items"]] == ["Other Huge"]
