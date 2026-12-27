@@ -42,7 +42,10 @@ class User(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
-    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    auth_provider: Mapped[str] = mapped_column(String(20), nullable=False, default="local")
+    google_sub: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True, index=True)
+    avatar_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
     branch: Mapped[str | None] = mapped_column(String(100), nullable=True)
     year_of_study: Mapped[int | None] = mapped_column(Integer, nullable=True)

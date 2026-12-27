@@ -60,6 +60,8 @@ def _build_profile_tab(db: Session, user_id: int) -> ProfileTabResponse:
         name=user.full_name,
         extracted_name_from_email=extract_name_from_vit_email(user.email),
         email=user.email,
+        auth_provider=user.auth_provider,
+        avatar_url=user.avatar_url,
         branch=user.branch,
         year_of_study=user.year_of_study,
         reg_number=user.reg_number,

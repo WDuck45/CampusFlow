@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24
     ALLOWED_EMAIL_DOMAIN: str = "vitstudent.ac.in"
 
+    GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CLIENT_SECRET: str = ""
+    GOOGLE_REDIRECT_URI: str = "http://127.0.0.1:8000/api/v1/auth/google/callback"
+
     ORGANIZER_ALLOWLIST_EMAILS: str = ""
     ADMIN_API_KEY: str = "dev-admin-api-key-change-me"
 
@@ -52,6 +56,12 @@ class Settings(BaseSettings):
             for item in self.ORGANIZER_ALLOWLIST_EMAILS.split(",")
             if item.strip()
         }
+
+    @property
+    def google_client_ids_list(self) -> list[str]:
+        if not self.GOOGLE_CLIENT_ID.strip():
+            return []
+        return [item.strip() for item in self.GOOGLE_CLIENT_ID.split(",") if item.strip()]
 
     @property
     def cors_origins_list(self) -> list[str]:

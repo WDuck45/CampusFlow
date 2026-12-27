@@ -14,7 +14,7 @@ The backend models three primary application tabs, with access control enforced 
 
 ## Key Technical Capabilities
 
-- **Institutional Identity Gate**: Only exact `@vitstudent.ac.in` email addresses are permitted for registration and sign-in, preventing external domains and subdomain spoofing.
+- **Institutional Identity Gate**: Only exact `@vitstudent.ac.in` email addresses are permitted for registration and sign-in, preventing external domains and subdomain spoofing. CampusFlow also includes full **Google Sign-In (OAuth 2.0 / OIDC)** restricted to verified `@vitstudent.ac.in` Google Workspace accounts through both Google ID token verification and redirect-based OAuth callback flows, checking signature, audience, verified email status, and the Google hosted-domain claim while preserving account linking and organizer verification rules.
 - **External Organizer Verification**: Requesting organizer status never grants publishing rights automatically. Approval must come from an authenticated administrator or an external verification service presenting a valid admin API key, or via a pre-approved allowlist.
 - **Predefined Tag Taxonomy**: Tags are curated per sub-tab and validated server-side so event creation and keyword discovery remain consistent and free of duplicate or malformed labels.
 - **Capacity, Waitlist & Check-In Integrity**: Registrations enforce deadlines, duplicate guards, and seat capacities. Full events with waitlists enabled place students into a FIFO queue and automatically promote the next waiting student whenever a confirmed participant cancels. Each registration carries a unique venue ticket code.
@@ -25,7 +25,7 @@ The backend models three primary application tabs, with access control enforced 
 
 - **Runtime & Web Framework**: Python with FastAPI and Uvicorn, providing typed request validation and auto-generated OpenAPI documentation.
 - **Data Layer & Migrations**: SQLAlchemy 2.0 ORM with Alembic migrations, foreign key enforcement, composite indexes, and check constraints.
-- **Security**: Salted bcrypt password hashing, signed JWT Bearer tokens, constant-time admin API key comparison, URL scheme validation, and binary file-signature checks.
+- **Security**: Google OAuth 2.0 / OIDC ID token verification (`google-auth`) restricted by hosted domain, salted bcrypt password hashing, signed JWT Bearer tokens, CSRF-protected OAuth state tokens, constant-time admin API key comparison, URL scheme validation, and binary file-signature checks.
 - **Testing**: Automated pytest suite running against isolated temporary databases and upload directories.
 
 ## Running & Documentation

@@ -15,6 +15,7 @@ This file documents how AI assistance was used while designing, implementing, te
    - Generated the modular project layout under `app/` (`core`, `db`, `models`, `schemas`, `services`, `api/v1`) and `alembic/`.
    - Implemented security and validation helpers: strict `@vitstudent.ac.in` domain validation, automatic name extraction from VIT email addresses, `bcrypt` password hashing, `PyJWT` token handling, constant-time admin API key verification, predefined tag validation, magic-byte cover image upload checks, URL scheme filtering, and CSV formula-injection neutralization.
    - Implemented the unified Profile tab (`branch`, `year_of_study`, `interests`, `past_events`), expanded event detail modal payloads, capacity/FIFO waitlist auto-promotion, venue check-in by ticket code, and idempotent seeding with legacy category migration.
+   - Added Google Sign-In (OAuth 2.0 / OIDC ID token verification via `google-auth` + redirect/callback flow) strictly enforcing verified `@vitstudent.ac.in` Google Workspace accounts (`hd` claim, exact domain, signed CSRF `state`, safe account linking via `google_sub`, and full organizer verification preservation).
 
 3. **Database Migrations & Automated Testing**
    - Configured Alembic with SQLite batch mode and generated/applied both schema migrations (initial schema and `users.branch` / `users.year_of_study`).

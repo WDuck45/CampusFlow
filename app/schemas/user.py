@@ -17,6 +17,8 @@ class UserProfileResponse(BaseModel):
     email: str
     full_name: str
     extracted_name_from_email: str
+    auth_provider: str = "local"
+    avatar_url: str | None = None
     branch: str | None = None
     year_of_study: int | None = None
     reg_number: str | None = None
@@ -98,6 +100,8 @@ class ProfileTabResponse(BaseModel):
     name: str
     extracted_name_from_email: str
     email: str
+    auth_provider: str = "local"
+    avatar_url: str | None = None
     branch: str | None = None
     year_of_study: int | None = None
     reg_number: str | None = None

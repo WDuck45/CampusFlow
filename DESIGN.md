@@ -99,7 +99,10 @@ erDiagram
     USERS {
         int id PK
         string email UK
-        string password_hash
+        string password_hash "nullable for Google-only"
+        string auth_provider "local | google | both"
+        string google_sub UK "nullable"
+        string avatar_url "nullable"
         string full_name
         string branch
         int year_of_study
@@ -281,6 +284,10 @@ Designed to populate the big detail modal/window in a single round-trip:
 | `GET /api/v1/navigation` | Optional User | Returns 3 main tabs (`Events`, `Publish`, `Profile`), sub-tabs, and predefined tags |
 | `POST /api/v1/auth/register` | Public | Signup (`@vitstudent.ac.in`), optional `full_name` (auto-extracted), `branch`, `year_of_study`, `interest_categories`, optional organizer request |
 | `POST /api/v1/auth/login` | Public | Authenticate & issue Bearer JWT |
+| `GET /api/v1/auth/google/config` | Public | Returns Google Sign-In enabled flag, client ID, and `hd=vitstudent.ac.in` |
+| `POST /api/v1/auth/google` | Public | Verify Google ID token (`@vitstudent.ac.in` + `hd` claim), link/create user, issue JWT |
+| `GET /api/v1/auth/google/login` | Public | Generate CSRF-protected Google OAuth 2.0 consent URL (`hd=vitstudent.ac.in`) |
+| `GET /api/v1/auth/google/callback` | Public | Verify OAuth `state`, exchange code for ID token, enforce `@vitstudent.ac.in`, issue JWT |
 | `GET /api/v1/profile` | User | Unified Profile tab payload (all 6 fields + stats) |
 | `PATCH /api/v1/profile` | User | Update name, branch, year of study, phone, reg number, org name, and interests |
 | `GET /api/v1/users/me` | User | Account profile summary |
@@ -358,6 +365,9 @@ uvicorn app.main:app --reload
 | `JWT_ALGORITHM` | `HS256` | JWT signing algorithm |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `1440` | Token TTL in minutes |
 | `ALLOWED_EMAIL_DOMAIN` | `vitstudent.ac.in` | Enforced email domain |
+| `GOOGLE_CLIENT_ID` | `""` | Google OAuth 2.0 Client ID (single or comma-separated list for Web/Mobile) |
+| `GOOGLE_CLIENT_SECRET` | `""` | Optional Google OAuth secret (needed only for `/auth/google/callback`) |
+| `GOOGLE_REDIRECT_URI` | `http://127.0.0.1:8000/api/v1/auth/google/callback` | Redirect URI registered in Google Cloud Console |
 | `ORGANIZER_ALLOWLIST_EMAILS` | `""` | Comma-separated pre-approved organizer emails |
 | `ADMIN_API_KEY` | *(dev placeholder)* | Key for `X-Admin-API-Key` external verification |
 | `UPLOAD_DIR` | `uploads` | Directory for uploaded cover images |
@@ -390,6 +400,20 @@ curl -X POST http://127.0.0.1:8000/api/v1/auth/register \
     "year_of_study": 1,
     "interest_categories": ["workshop", "finance"]
   }'
+
+# Google Sign-In with a VIT Google ID token (from Google Identity Services / mobile SDK)
+curl -X POST http://127.0.0.1:8000/api/v1/auth/google \
+  -H "Content-Type: application/json" \
+  -d '{
+    "id_token": "<GOOGLE_OIDC_ID_TOKEN>",
+    "branch": "CSE",
+    "year_of_study": 1,
+    "interest_categories": ["workshop", "technical"]
+  }'
+
+# Google OAuth 2.0 config & redirect URL helper
+curl http://127.0.0.1:8000/api/v1/auth/google/config
+curl http://127.0.0.1:8000/api/v1/auth/google/login
 
 # Fetch navigation schema (3 main tabs, 5 sub-tabs, predefined tags)
 curl http://127.0.0.1:8000/api/v1/navigation
